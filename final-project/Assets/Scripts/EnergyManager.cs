@@ -6,6 +6,8 @@ public class EnergyManager : MonoBehaviour
     public float maximumEnergy = 100f, startingEnergy = 100f;
     public float groundBoostCost = 30f, airBoostCost = 30f, minimumBoostEnergy = 10f;
     public float hitCost = 20f, passiveDrain = 1f, meterResponse = 6f;
+    [UnityEngine.Serialization.FormerlySerializedAs("driftDrain")]
+    [Min(1f)] public float driftDrainMultiplier = 3f;
     [Header("Burnout")]
     [Range(0f, 1f)] public float burnoutSpeedMultiplier = 0.5f;
     public float burnoutDuration = 4f, recoveryDuration = 2f, restoredEnergy = 40f;
@@ -49,28 +51,44 @@ public class EnergyManager : MonoBehaviour
         Energy = Mathf.Max(0f, Energy - Mathf.Max(0f, hitCost));
     }
 
+    void StartBurnout(PlayerMove2 move, float speed)
+    {
+        PendingBurnout = false;
+        IsBurnout = true;
+        BurnoutElapsed = 0f;
+        entrySpeed = speed;
+        recoveryStartEnergy = Energy;
+        SpeedLimit = Mathf.Max(speed, move.NormalMaxSpeed * burnoutSpeedMultiplier);
+        move.BeginBurnout();
+    }
+
+    // Called after hit damage and hit state have both been applied.
+    public void ResolveHitBurnout(PlayerMove2 move)
+    {
+        if (move.isHitStunned && (Energy <= 0f || PendingBurnout))
+        {
+            if (IsBurnout) move.ClearHitStun();
+            else StartBurnout(move, move.MeasuredSpeed);
+        }
+    }
+
     // Called once per physics step by PlayerMove2, after its boost timers.
     public void Tick(PlayerMove2 move, float speed, float dt)
     {
         if (!IsBurnout)
         {
             if (!PendingBurnout && move.isGrounded)
-                Energy = Mathf.Max(0f, Energy - Mathf.Max(0f, passiveDrain) * dt);
-            if ((PendingBurnout && (!move.isBoosting && !move.isAirBoosting || move.isHitStunned)) || (!PendingBurnout && Energy <= 0f))
-            {
-                PendingBurnout = false;
-                IsBurnout = true;
-                BurnoutElapsed = 0f;
-                entrySpeed = speed;
-                recoveryStartEnergy = Energy;
-                move.BeginBurnout();
-            }
+                Energy = Mathf.Max(0f, Energy - Mathf.Max(0f, passiveDrain) * (move.isDrifting ? Mathf.Max(1f, driftDrainMultiplier) : 1f) * dt);
+            ResolveHitBurnout(move);
+            if (!IsBurnout && ((PendingBurnout && !move.isBoosting && !move.isAirBoosting) || (!PendingBurnout && Energy <= 0f)))
+                StartBurnout(move, speed);
         }
         if (IsBurnout)
         {
+            ResolveHitBurnout(move);
             float hold = Mathf.Max(0f, burnoutDuration);
             float recovery = Mathf.Max(0.01f, recoveryDuration);
-            float reduced = move.maxSpeed * burnoutSpeedMultiplier;
+            float reduced = move.NormalMaxSpeed * burnoutSpeedMultiplier;
             float previous = BurnoutElapsed;
             if (!move.isHitStunned) BurnoutElapsed += dt;
             if (BurnoutElapsed < hold)
@@ -79,11 +97,11 @@ public class EnergyManager : MonoBehaviour
             {
                 if (previous < hold) recoveryStartEnergy = Energy;
                 float progress = Mathf.Clamp01((BurnoutElapsed - hold) / recovery);
-                SpeedLimit = Mathf.SmoothStep(reduced, move.maxSpeed, progress);
+                SpeedLimit = Mathf.SmoothStep(reduced, move.NormalMaxSpeed, progress);
                 Energy = Mathf.Max(Energy, Mathf.SmoothStep(recoveryStartEnergy, Mathf.Clamp(restoredEnergy, 0f, maximumEnergy), progress));
                 if (progress >= 1f) IsBurnout = false;
             }
         }
-        else SpeedLimit = move.maxSpeed;
+        else SpeedLimit = move.NormalMaxSpeed;
     }
 }

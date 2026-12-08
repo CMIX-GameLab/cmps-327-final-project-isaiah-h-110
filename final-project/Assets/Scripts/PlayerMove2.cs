@@ -1,3 +1,4 @@
+
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -8,6 +9,9 @@ public class PlayerMove2 : MonoBehaviour
     private Rigidbody rb;
     private Collider playerCollider;
     private EnergyManager energy;
+    private GemManager gems;
+    public float NormalMaxSpeed => maxSpeed * (gems != null ? gems.SpeedMultiplier : 1f);
+    public float NormalAcceleration => acceleration * (gems != null ? gems.AccelerationMultiplier : 1f);
     private TrickSystem tricks;
     private bool wasGrounded;
     public bool isLandingBoosting;
@@ -61,6 +65,7 @@ public class PlayerMove2 : MonoBehaviour
     public float killBoostMultiplier = 1.10f;
     public float killBoostDuration = 0.5f;
     public float killBoostRecoveryDuration = 1f;
+    [Min(0f)] public float killBoostExtensionDuration = 0.5f;
 
     [Header("Enemy Hit Recovery")]
     [Range(0f, 1f)] public float hitSpeedRetention = 0.66f;
@@ -89,6 +94,22 @@ public class PlayerMove2 : MonoBehaviour
     public float airTurnMultiplier = 0.5f;
     public float airControl = 2.5f;
     public float airBraking = 8f;
+
+    [Header("Airborne Gravity")]
+    public bool enableAdaptiveGravity = true;
+    [Min(1f)] public float jumpFallGravityMultiplier = 2.5f;
+    [Min(1f)] public float naturalAirGravityMultiplier = 1.25f;
+    [Min(0f)] public float naturalAirGravityGrowth = 1.5f;
+    [Min(1f)] public float maximumNaturalAirGravity = 4f;
+    [Min(1f)] public float wallKickGravityMultiplier = 1f;
+    [Min(1f)] public float postAirBoostGravityMultiplier = 2.5f;
+    [Min(0f)] public float postAirBoostGravityGrowth = 1f;
+    [Min(1f)] public float maximumPostAirBoostGravity = 4f;
+
+    private enum AirGravityMode { Natural, Jump, WallKick, PostAirBoost }
+    private AirGravityMode airGravityMode;
+    private float adaptiveGravityTime;
+    public float CurrentGravityMultiplier { get; private set; } = 1f;
 
     [Header("Detection Layers")]
     public LayerMask groundLayer;
@@ -187,6 +208,7 @@ public class PlayerMove2 : MonoBehaviour
         rb = GetComponent<Rigidbody>();
         playerCollider = GetComponent<Collider>();
         energy = GetComponent<EnergyManager>();
+        gems = GetComponent<GemManager>();
         tricks = GetComponent<TrickSystem>();
     }
 
@@ -242,6 +264,7 @@ public class PlayerMove2 : MonoBehaviour
     {
         CheckGround();
         currentSpeed = MeasuredSpeed;
+        bool boostActiveAtLanding = isBoosting || isAirBoosting || isKillBoosting;
 
         if (isGrounded)
         {
@@ -258,7 +281,7 @@ public class PlayerMove2 : MonoBehaviour
 
         UpdateTimers();
         energy.Tick(this, currentSpeed, Time.fixedDeltaTime);
-        if (isGrounded && !wasGrounded && tricks.Land() && energy.CanRewardBoost && !isHitStunned && !isBoosting && !isKillBoosting && (!isBoostRecovering || currentSpeed <= maxSpeed * landingBoostMultiplier))
+        if (isGrounded && !wasGrounded && tricks.Land() && energy.CanRewardBoost && !isHitStunned && !boostActiveAtLanding && !isBoosting && !isAirBoosting && !isKillBoosting)
         {
             ActivateBoost(landingBoostMultiplier, landingBoostDuration);
             isLandingBoosting = true;
@@ -302,8 +325,37 @@ public class PlayerMove2 : MonoBehaviour
             rb.AddForce(-Vector3.ProjectOnPlane(Physics.gravity, GroundNormal) * slopeGravityCompensation, ForceMode.Acceleration);
             rb.AddForce(-GroundNormal * Mathf.Max(0f, groundStickForce), ForceMode.Acceleration);
         }
+        ApplyAdaptiveGravity();
         jumpRequested = boostRequested = false;
         currentSpeed = MeasuredSpeed;
+    }
+
+    void SetAirGravityMode(AirGravityMode mode)
+    {
+        airGravityMode = mode;
+        adaptiveGravityTime = 0f;
+    }
+
+    void ApplyAdaptiveGravity()
+    {
+        CurrentGravityMultiplier = rb.useGravity ? 1f : 0f;
+        if (isGrounded || isWallRiding)
+        {
+            SetAirGravityMode(AirGravityMode.Natural);
+            return;
+        }
+        if (!enableAdaptiveGravity || isGravitySuspended || !rb.useGravity) return;
+
+        float multiplier = airGravityMode switch
+        {
+            AirGravityMode.Jump => adaptiveGravityTime > 0f && rb.linearVelocity.y < 0f ? jumpFallGravityMultiplier : 1f,
+            AirGravityMode.WallKick => wallKickGravityMultiplier,
+            AirGravityMode.PostAirBoost => Mathf.Min(maximumPostAirBoostGravity, postAirBoostGravityMultiplier + postAirBoostGravityGrowth * adaptiveGravityTime),
+            _ => Mathf.Min(maximumNaturalAirGravity, naturalAirGravityMultiplier + naturalAirGravityGrowth * adaptiveGravityTime)
+        };
+        CurrentGravityMultiplier = Mathf.Max(1f, multiplier);
+        rb.AddForce(Physics.gravity * (CurrentGravityMultiplier - 1f), ForceMode.Acceleration);
+        adaptiveGravityTime += Time.fixedDeltaTime;
     }
 
     // GROUND DETECTION
@@ -437,6 +489,7 @@ public class PlayerMove2 : MonoBehaviour
         airBoostCount++;
         airBoostTimer = airBoostDuration;
         airGravityTimer = airBoostGravityDuration;
+        SetAirGravityMode(AirGravityMode.PostAirBoost);
 
         activeBoostSpeed = Mathf.Max(currentSpeed, maxSpeed * boostMultiplier * airBoostMultiplier);
         airBoostDirection = Vector3.ProjectOnPlane(rb.rotation * Vector3.forward, Vector3.up).normalized;
@@ -474,22 +527,23 @@ public class PlayerMove2 : MonoBehaviour
 
     public void ApplyKillBoost()
     {
-        if (energy.CanRewardBoost && !isHitStunned && !isWallRiding && !isDrifting && !isBraking && !isBoosting && !isAirBoosting && !isGravitySuspended)
+        if (!energy.IsBurnout && !isHitStunned && !isWallRiding && !isDrifting && !isBraking)
         {
-            Vector3 velocity = rb.linearVelocity;
-            Vector3 horizontalVelocity = MovementVelocity(velocity);
-
-            float speed = Mathf.Max(horizontalVelocity.magnitude, maxSpeed * killBoostMultiplier);
-            Vector3 direction = horizontalVelocity.sqrMagnitude > 0.01f ? horizontalVelocity.normalized : MovementForward();
-
-            if (!isBoostRecovering || horizontalVelocity.magnitude <= maxSpeed * killBoostMultiplier)
+            float extension = Mathf.Max(0f, killBoostExtensionDuration);
+            if (isBoosting) boostTimer += extension;
+            else if (isAirBoosting) airBoostTimer += extension;
+            else if (isKillBoosting) killBoostTimer += extension;
+            else if (energy.CanRewardBoost && !isGravitySuspended)
             {
-                CancelBoost();
+                Vector3 velocity = rb.linearVelocity;
+                Vector3 horizontalVelocity = MovementVelocity(velocity);
+                float speed = Mathf.Max(horizontalVelocity.magnitude, maxSpeed * killBoostMultiplier);
+                Vector3 direction = horizontalVelocity.sqrMagnitude > 0.01f ? horizontalVelocity.normalized : MovementForward();
 
+                CancelBoost();
                 activeBoostSpeed = speed;
                 killBoostTimer = killBoostDuration;
                 isKillBoosting = true;
-
                 rb.linearVelocity = ComposeVelocity(direction * speed, velocity);
             }
         }
@@ -504,14 +558,14 @@ public class PlayerMove2 : MonoBehaviour
         boostRecoveryTimer = activeRecoveryDuration;
         recoveryVisualStrength = visualStrength;
 
-        isBoostRecovering = recoveryStartSpeed > maxSpeed;
+        isBoostRecovering = recoveryStartSpeed > NormalMaxSpeed;
     }
 
     float GetRecoverySpeed()
     {
         float progress = activeRecoveryDuration > 0f ? 1f - Mathf.Clamp01(boostRecoveryTimer / activeRecoveryDuration) : 1f;
 
-        return Mathf.SmoothStep(recoveryStartSpeed, maxSpeed, progress);
+        return Mathf.Max(NormalMaxSpeed, Mathf.SmoothStep(recoveryStartSpeed, NormalMaxSpeed, progress));
     }
 
     void CancelBoost()
@@ -527,6 +581,13 @@ public class PlayerMove2 : MonoBehaviour
         if (isWallRiding) ExitWallRide();
         CancelBoost();
         ResetDrift();
+        ClearHitStun();
+    }
+
+    public void ClearHitStun()
+    {
+        isHitStunned = false;
+        hitRecoveryTimer = 0f;
     }
 
     // ENEMY HIT RECOVERY
@@ -535,8 +596,9 @@ public class PlayerMove2 : MonoBehaviour
     {
         if (!isHitStunned)
         {
+            if (gems != null) gems.LoseOnHit();
             hitEntrySpeed = MeasuredSpeed;
-            hitTargetSpeed = Mathf.Min(hitEntrySpeed, maxSpeed * hitSpeedRetention);
+            hitTargetSpeed = Mathf.Min(hitEntrySpeed, NormalMaxSpeed * hitSpeedRetention);
 
             if (isWallRiding)
                 ExitWallRide();
@@ -552,6 +614,7 @@ public class PlayerMove2 : MonoBehaviour
             jumpRequested = boostRequested = driftHeld = false;
 
             rb.angularVelocity = Vector3.zero;
+            energy.ResolveHitBurnout(this);
         }
     }
 
@@ -585,7 +648,7 @@ public class PlayerMove2 : MonoBehaviour
 
         if (driftHeld && isGrounded)
         {
-            if (canStartDrift || canMaintainDrift)
+            if (energy.CanRewardBoost && (canStartDrift || canMaintainDrift))
             {
                 if (!isDrifting)
                 {
@@ -692,7 +755,7 @@ public class PlayerMove2 : MonoBehaviour
         {
             horizontalVelocity = Vector3.ClampMagnitude(horizontalVelocity, GetRecoverySpeed());
 
-            if (boostRecoveryTimer <= 0f)
+            if (boostRecoveryTimer <= 0f || recoveryStartSpeed <= NormalMaxSpeed)
                 isBoostRecovering = false;
         }
 
@@ -727,9 +790,9 @@ public class PlayerMove2 : MonoBehaviour
     {
         bool boosting = isBoosting || isKillBoosting;
 
-        float targetSpeed = boosting ? activeBoostSpeed : isBoostRecovering ? GetRecoverySpeed() : energy.IsBurnout ? maxSpeed * energy.burnoutSpeedMultiplier : maxSpeed;
+        float targetSpeed = boosting ? activeBoostSpeed : isBoostRecovering ? GetRecoverySpeed() : energy.IsBurnout ? NormalMaxSpeed * energy.burnoutSpeedMultiplier : NormalMaxSpeed;
         if (energy.IsBurnout && energy.BurnoutElapsed >= energy.burnoutDuration) targetSpeed = energy.SpeedLimit;
-        float changeRate = acceleration;
+        float changeRate = boosting ? acceleration : NormalAcceleration;
 
         if (moveInput < 0f)
         {
@@ -765,6 +828,7 @@ public class PlayerMove2 : MonoBehaviour
         if (jumpRequested && isGrounded)
         {
             groundLockTimer = jumpGroundLockTime;
+            SetAirGravityMode(AirGravityMode.Jump);
             rb.AddForce(Vector3.up * jumpForce, ForceMode.Impulse);
             wasGrounded = false;
 
@@ -909,6 +973,7 @@ public class PlayerMove2 : MonoBehaviour
         groundLockTimer = jumpGroundLockTime;
 
         ExitWallRide();
+        SetAirGravityMode(AirGravityMode.WallKick);
 
         rb.angularVelocity = Vector3.zero;
         rb.MoveRotation(Quaternion.LookRotation(kickDirection));
@@ -927,6 +992,7 @@ public class PlayerMove2 : MonoBehaviour
 
         activeWall = null;
         rb.useGravity = previousGravity;
+        SetAirGravityMode(AirGravityMode.Natural);
     }
 
     void OnDisable()
@@ -935,6 +1001,7 @@ public class PlayerMove2 : MonoBehaviour
             ExitWallRide();
 
         CancelBoost();
+        SetAirGravityMode(AirGravityMode.Natural);
 
         isHitStunned = false;
         hitRecoveryTimer = 0f;

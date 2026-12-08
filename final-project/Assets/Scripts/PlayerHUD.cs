@@ -1,3 +1,4 @@
+
 using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.InputSystem;
@@ -46,6 +47,9 @@ public class PlayerHUD : MonoBehaviour
     public Color burnoutColor = new Color(1f, 0.25f, 0.25f);
     public Color inactiveColor = Color.gray;
 
+    [Header("Gems (Optional)")]
+    public TMP_Text gemText;
+    private GemManager gems;
     private EnergyManager energy;
     private TrickSystem tricks;
 
@@ -57,6 +61,7 @@ public class PlayerHUD : MonoBehaviour
         {
             rb = playerMove.GetComponent<Rigidbody>();
             energy = playerMove.GetComponent<EnergyManager>();
+            gems = playerMove.GetComponent<GemManager>();
             tricks = playerMove.GetComponent<TrickSystem>();
 
             if (playerCombat == null)
@@ -78,6 +83,7 @@ public class PlayerHUD : MonoBehaviour
             UpdateSpeedometer();
             UpdateStatus();
             UpdateEnergy();
+            SetText(gemText, $"GEMS {(gems != null ? gems.GemCount : 0)}");
             UpdateTricks();
             UpdateDebugPanel();
         }
@@ -223,6 +229,7 @@ public class PlayerHUD : MonoBehaviour
                 $"State: {movementState}\n" +
                 $"Slope: {playerMove.GroundAngle:F1}°\n" +
                 $"Base Speed: {playerMove.maxSpeed:F1} m/s\n" +
+                $"Gems: {(gems != null ? gems.GemCount : 0)} | Bonus: {(gems != null ? (gems.SpeedMultiplier - 1f) * 100f : 0f):F1}%\n" +
                 $"Current Speed: {speed:F1} m/s\n" +
                 $"Speed Ratio: {speedRatio:F0}%\n" +
                 $"Recovery: {playerMove.boostRecoveryTimer:F2}s\n" +
