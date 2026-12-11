@@ -6,9 +6,15 @@ EditorBuildSettings:
   serializedVersion: 2
   m_Scenes:
   - enabled: 1
+    path: Assets/Scenes/MainLevelR.unity
+    guid: 1d533b4033f01be4089393c9578b6b95
+  - enabled: 0
+    path: Assets/Scenes/Race Prototyping.unity
+    guid: 8e81c03a2c41ffc44bc9599e46151a95
+  - enabled: 0
     path: Assets/Scenes/MainLevel.unity
     guid: a20a65462589af24a9422bfea46d7113
-  - enabled: 1
+  - enabled: 0
     path: Assets/Scenes/Pa2-01_Boids.unity
     guid: 99c9720ab356a0642a771bea13969a05
   m_configObjects:
