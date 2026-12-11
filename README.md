@@ -4,6 +4,12 @@
 - **Project Name:** Comet Racing
 - **Due:** 12/9 by 11:59 pm
 
+## Startup
+- Download the repository or Comet_Racing_EXE_IH_FA26.zip file.
+- Extract the Comet_Racing_EXE_IH_FA26.zip file.
+- Start CometRacer.exe
+- Enjoy
+
 ## Controls
 - RT: Move
 - LT: Break/Drift
