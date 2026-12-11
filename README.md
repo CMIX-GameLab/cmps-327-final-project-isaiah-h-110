@@ -26,7 +26,7 @@
 - A large portion of the gameplay operates around the energy system; this system governs the actions you are able to perform during a race. Players will want to interact with the game's mechanics to maintain that gauge. Getting hit results in a loss of gauge.
 - BE CAREFUL TO NOT RUN OUT OF GAUGE! You will cause burnout.
 
-##Story:
+## Story:
 - The world is relatively the same as the initial stellar exploration pitch. The only difference now is that the world's inhabitants have discovered a way to repurpose small meteor fragments into operational vehicles powered by the gems they feed on. We call these vehicles Comets. Each comet is powered by a different fragment, which changes the user's capabilities while riding, providing the ability to move faster, hit harder, and soar higher. There is a rumor spreading among the riders of these comets: they claim that the fragments that power them are being called to a greater power, and that the source is the legendary meteor fragments. Now, riders are racing across the land in search of these fragments. Elementals make their return, being allured by the small gems and the energy the riders give off. 
 
 ## Inspirations:
