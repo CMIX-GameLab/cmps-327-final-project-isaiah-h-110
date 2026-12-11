@@ -14,24 +14,27 @@ public class TrickSystem : MonoBehaviour
     private float nextTrick, flashUntil;
     private PlayerMove2 move;
     private EnergyManager energy;
+    private PlayerAudio sounds;
 
     void Awake()
     {
         move = GetComponent<PlayerMove2>();
         energy = GetComponent<EnergyManager>();
+        sounds = GetComponent<PlayerAudio>();
     }
 
     void Update()
     {
         Keyboard keyboard = Keyboard.current;
         Gamepad pad = Gamepad.current;
-        if (move == null || move.isGrounded || move.isWallRiding || move.isHitStunned || Time.time < nextTrick) return;
+        if (move == null || move.RaceFinished || move.isGrounded || move.isWallRiding || move.isHitStunned || Time.time < nextTrick) return;
         int direction = keyboard == null ? -1 : keyboard.upArrowKey.wasPressedThisFrame ? 0 : keyboard.leftArrowKey.wasPressedThisFrame ? 1 : keyboard.downArrowKey.wasPressedThisFrame ? 2 : keyboard.rightArrowKey.wasPressedThisFrame ? 3 : -1;
         if (direction < 0 && pad != null)
             direction = pad.buttonNorth.wasPressedThisFrame ? 0 : pad.buttonWest.wasPressedThisFrame ? 1 : pad.buttonSouth.wasPressedThisFrame ? 2 : pad.buttonEast.wasPressedThisFrame ? 3 : -1;
         if (direction >= 0)
         {
             Combo++;
+            sounds?.Play(PlayerSound.Trick, Combo);
             LastDirection = direction;
             nextTrick = Time.time + Mathf.Max(0f, trickCooldown);
             flashUntil = Time.time + arrowFlashDuration;

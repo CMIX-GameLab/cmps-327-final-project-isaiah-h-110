@@ -30,6 +30,7 @@ public class PlayerHUD : MonoBehaviour
     public TMP_Text rightArrow;
 
     [Header("Race Information")]
+    public RaceManager raceManager;
     public TMP_Text lapText;
     public TMP_Text timeText;
     public TMP_Text positionText;
@@ -80,6 +81,11 @@ public class PlayerHUD : MonoBehaviour
     {
         if (playerMove != null && rb != null)
         {
+            if (raceManager != null)
+            {
+                SetText(lapText, $"LAP {raceManager.CurrentLap} / {raceManager.TotalLaps}");
+                SetText(timeText, $"TIME {RaceManager.FormatTime(raceManager.Elapsed)}");
+            }
             UpdateSpeedometer();
             UpdateStatus();
             UpdateEnergy();
@@ -108,7 +114,12 @@ public class PlayerHUD : MonoBehaviour
         string status = "NORMAL";
         Color color = normalColor;
 
-        if (playerMove.isHitStunned)
+        if (playerMove.RaceFinished)
+        {
+            status = "FINISHED";
+            color = rewardColor;
+        }
+        else if (playerMove.isHitStunned)
         {
             status = "HIT STUN";
             color = hitColor;

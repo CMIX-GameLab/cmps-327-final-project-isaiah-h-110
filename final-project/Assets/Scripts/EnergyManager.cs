@@ -19,11 +19,14 @@ public class EnergyManager : MonoBehaviour
     public float BurnoutElapsed { get; private set; }
     public float SpeedLimit { get; private set; }
     private float entrySpeed, recoveryStartEnergy;
-    public bool CanBoost => !IsBurnout && !PendingBurnout && Energy > minimumBoostEnergy;
-    public bool CanRewardBoost => !IsBurnout && !PendingBurnout;
+    private PlayerMove2 player;
+    private bool Finished => player != null && player.RaceFinished;
+    public bool CanBoost => !Finished && !IsBurnout && !PendingBurnout && Energy > minimumBoostEnergy;
+    public bool CanRewardBoost => !Finished && !IsBurnout && !PendingBurnout;
 
     void Awake()
     {
+        player = GetComponent<PlayerMove2>();
         Energy = DisplayedEnergy = Mathf.Clamp(startingEnergy, 0f, Mathf.Max(0f, maximumEnergy));
     }
 
@@ -43,12 +46,13 @@ public class EnergyManager : MonoBehaviour
 
     public void AddEnergy(float amount)
     {
+        if (Finished) return;
         Energy = Mathf.Clamp(Energy + Mathf.Max(0f, amount), 0f, Mathf.Max(0f, maximumEnergy));
     }
 
     public void TakeDamage()
     {
-        Energy = Mathf.Max(0f, Energy - Mathf.Max(0f, hitCost));
+        if (!Finished) Energy = Mathf.Max(0f, Energy - Mathf.Max(0f, hitCost));
     }
 
     void StartBurnout(PlayerMove2 move, float speed)

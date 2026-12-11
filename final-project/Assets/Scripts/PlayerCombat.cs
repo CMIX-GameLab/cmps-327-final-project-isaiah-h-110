@@ -34,7 +34,7 @@ public class PlayerCombat : MonoBehaviour
     {
         RaceEnemy enemy = other.GetComponentInParent<RaceEnemy>();
 
-        if (enemy != null && !enemy.isDead && !playerMove.isHitStunned)
+        if (!playerMove.RaceFinished && enemy != null && !enemy.isDead && !playerMove.isHitStunned)
         {
             if (CanKill(enemy.enemyType))
             {

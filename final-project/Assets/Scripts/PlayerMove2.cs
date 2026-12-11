@@ -7,6 +7,9 @@ using UnityEngine.InputSystem;
 public class PlayerMove2 : MonoBehaviour
 {
     private Rigidbody rb;
+    private PlayerAudio sounds;
+    public bool RaceFinished { get; private set; }
+    private float finishDeceleration;
     private Collider playerCollider;
     private EnergyManager energy;
     private GemManager gems;
@@ -37,7 +40,17 @@ public class PlayerMove2 : MonoBehaviour
     public float groundProbeDistance = 0.15f;
     public float groundDetachSpeed = 2f;
     public float jumpGroundLockTime = 0.15f;
+    [Header("Ground Snapping")]
+    public bool enableGroundSnap = true;
+    [Min(0f)] public float groundClearance = 0.05f;
+    [Min(0f)] public float groundSnapDistance = 1.5f;
+    [Min(0.1f)] public float groundSnapSpeed = 30f;
+    [Min(0f)] public float groundNormalSmoothSpeed = 15f;
+    [Min(0f)] public float groundSampleRadius = 0.35f;
+    [Min(0f)] public float landingSnapDistance = 0.25f;
     private float groundLockTimer;
+    private float groundHeightError;
+    private bool GroundSnapActive => enableGroundSnap && enableSlopeHandling && isGrounded && !isWallRiding && !isGravitySuspended && groundLockTimer <= 0f;
     public Vector3 GroundNormal { get; private set; } = Vector3.up;
     public float GroundAngle => isGrounded ? Vector3.Angle(GroundNormal, Vector3.up) : 0f;
     private bool OnSurface => enableSlopeHandling && isGrounded;
@@ -206,6 +219,7 @@ public class PlayerMove2 : MonoBehaviour
     void Awake()
     {
         rb = GetComponent<Rigidbody>();
+        sounds = GetComponent<PlayerAudio>();
         playerCollider = GetComponent<Collider>();
         energy = GetComponent<EnergyManager>();
         gems = GetComponent<GemManager>();
@@ -224,7 +238,7 @@ public class PlayerMove2 : MonoBehaviour
         Gamepad pad = Gamepad.current;
         moveInput = turnInput = controllerBrake = 0f;
         driftHeld = controllerDriving = false;
-        if (isHitStunned)
+        if (RaceFinished || isHitStunned)
         {
             jumpRequested = boostRequested = false;
             return;
@@ -263,6 +277,17 @@ public class PlayerMove2 : MonoBehaviour
     void FixedUpdate()
     {
         CheckGround();
+        if (RaceFinished)
+        {
+            Vector3 velocity = rb.linearVelocity;
+            rb.linearVelocity = ComposeVelocity(Vector3.MoveTowards(MovementVelocity(velocity), Vector3.zero, finishDeceleration * Time.fixedDeltaTime), velocity);
+            rb.angularVelocity = Vector3.zero;
+            if (GroundSnapActive) ApplyGroundSnap();
+            else if (OnSurface && rb.useGravity) rb.AddForce(-Vector3.ProjectOnPlane(Physics.gravity, GroundNormal), ForceMode.Acceleration);
+            ApplyAdaptiveGravity();
+            currentSpeed = MeasuredSpeed;
+            return;
+        }
         currentSpeed = MeasuredSpeed;
         bool boostActiveAtLanding = isBoosting || isAirBoosting || isKillBoosting;
 
@@ -285,6 +310,7 @@ public class PlayerMove2 : MonoBehaviour
         {
             ActivateBoost(landingBoostMultiplier, landingBoostDuration);
             isLandingBoosting = true;
+            sounds?.Play(PlayerSound.LandingBoost);
         }
         wasGrounded = isGrounded;
 
@@ -320,7 +346,8 @@ public class PlayerMove2 : MonoBehaviour
             rb.linearVelocity = ComposeVelocity(Vector3.ClampMagnitude(MovementVelocity(velocity), energy.SpeedLimit), velocity);
             if (isWallRiding) wallRideSpeed = Mathf.Min(wallRideSpeed, energy.SpeedLimit);
         }
-        if (OnSurface && rb.useGravity)
+        if (GroundSnapActive) ApplyGroundSnap();
+        else if (OnSurface && rb.useGravity)
         {
             rb.AddForce(-Vector3.ProjectOnPlane(Physics.gravity, GroundNormal) * slopeGravityCompensation, ForceMode.Acceleration);
             rb.AddForce(-GroundNormal * Mathf.Max(0f, groundStickForce), ForceMode.Acceleration);
@@ -369,6 +396,12 @@ public class PlayerMove2 : MonoBehaviour
         isGrounded = false;
         if (groundLockTimer > 0f || isGravitySuspended) return;
 
+        if (enableSlopeHandling && enableGroundSnap)
+        {
+            CheckSnapGround(previouslyGrounded, previousNormal);
+            return;
+        }
+
         if (!enableSlopeHandling)
         {
             isGrounded = rb.linearVelocity.y <= 0.1f && Physics.Raycast(playerCollider.bounds.center, Vector3.down, playerCollider.bounds.extents.y + 0.15f, groundLayer, QueryTriggerInteraction.Ignore);
@@ -391,6 +424,63 @@ public class PlayerMove2 : MonoBehaviour
                 rb.linearVelocity = Quaternion.FromToRotation(previousNormal, GroundNormal) * tangent;
             }
         }
+    }
+
+    void CheckSnapGround(bool previouslyGrounded, Vector3 previousNormal)
+    {
+        Vector3 center = playerCollider.bounds.center;
+        float radius = Mathf.Min(playerCollider.bounds.extents.x, playerCollider.bounds.extents.y, playerCollider.bounds.extents.z);
+        float slopeCos = Mathf.Max(0.17f, Mathf.Cos(maximumSlopeAngle * Mathf.Deg2Rad));
+        float reach = previouslyGrounded && !isWallRiding ? groundSnapDistance : landingSnapDistance;
+        float lift = radius + groundSnapDistance;
+        if (Physics.Raycast(center + Vector3.up * lift, Vector3.down, out RaycastHit hit, lift + (radius + groundClearance) / slopeCos + reach, groundLayer, QueryTriggerInteraction.Ignore)
+            && Vector3.Dot(hit.normal, Vector3.up) >= slopeCos)
+        {
+            float error = hit.point.y + (radius + groundClearance) / hit.normal.y - center.y;
+            if (Mathf.Abs(error) <= reach && (previouslyGrounded || Vector3.Dot(rb.linearVelocity, hit.normal) <= 0.1f))
+            {
+                Vector3 normal = hit.normal;
+                float sample = Mathf.Min(groundSampleRadius, radius);
+                Vector3 right = rb.rotation * Vector3.right * sample;
+                Vector3 forward = rb.rotation * Vector3.forward * sample;
+                if (sample > 0f)
+                {
+                    normal += SampleGroundNormal(center + right, lift, radius, hit);
+                    normal += SampleGroundNormal(center - right, lift, radius, hit);
+                    normal += SampleGroundNormal(center + forward, lift, radius, hit);
+                    normal += SampleGroundNormal(center - forward, lift, radius, hit);
+                }
+                GroundNormal = previouslyGrounded ? Vector3.Slerp(previousNormal, normal.normalized, 1f - Mathf.Exp(-groundNormalSmoothSpeed * Time.fixedDeltaTime)) : normal.normalized;
+                groundHeightError = error;
+                isGrounded = true;
+                if (previouslyGrounded) rb.linearVelocity = Quaternion.FromToRotation(previousNormal, GroundNormal) * Vector3.ProjectOnPlane(rb.linearVelocity, previousNormal);
+            }
+        }
+    }
+
+    Vector3 SampleGroundNormal(Vector3 center, float lift, float radius, RaycastHit reference)
+    {
+        if (Physics.Raycast(center + Vector3.up * lift, Vector3.down, out RaycastHit hit, lift + radius / Mathf.Max(0.17f, reference.normal.y) + groundSnapDistance + groundClearance, groundLayer, QueryTriggerInteraction.Ignore)
+            && Vector3.Angle(hit.normal, Vector3.up) <= maximumSlopeAngle && Mathf.Abs(Vector3.Dot(hit.point - reference.point, reference.normal)) <= radius * 0.5f)
+            return hit.normal;
+        return Vector3.zero;
+    }
+
+    void ApplyGroundSnap()
+    {
+        float dt = Time.fixedDeltaTime;
+        Vector3 tangent = Vector3.ProjectOnPlane(rb.linearVelocity, GroundNormal);
+        // Cancel gravity for this physics step without changing the Rigidbody gravity setting.
+        if (rb.useGravity) rb.AddForce(-Physics.gravity, ForceMode.Acceleration);
+        rb.linearVelocity = tangent + Vector3.up * Mathf.Clamp(groundHeightError / dt, -groundSnapSpeed, groundSnapSpeed);
+    }
+
+    public void SuspendGroundSnap(float duration)
+    {
+        groundLockTimer = Mathf.Max(groundLockTimer, duration);
+        isGrounded = wasGrounded = false;
+        ResetDrift();
+        isBraking = false;
     }
 
     // TIMERS
@@ -455,10 +545,12 @@ public class PlayerMove2 : MonoBehaviour
             {
                 ActivateBoost(boostMultiplier, boostDuration);
                 cooldownTimer = boostCooldown;
+                sounds?.Play(PlayerSound.GroundBoost);
             }
             else if (!isGrounded && !isWallRiding && !isAirBoosting && airBoostCount < maxAirBoosts && tricks.AirBoostUnlocked && energy.TryBoost(true))
             {
                 StartAirBoost();
+                sounds?.Play(PlayerSound.AirBoost);
             }
         }
     }
@@ -527,7 +619,7 @@ public class PlayerMove2 : MonoBehaviour
 
     public void ApplyKillBoost()
     {
-        if (!energy.IsBurnout && !isHitStunned && !isWallRiding && !isDrifting && !isBraking)
+        if (!RaceFinished && !energy.IsBurnout && !isHitStunned && !isWallRiding && !isDrifting && !isBraking)
         {
             float extension = Mathf.Max(0f, killBoostExtensionDuration);
             if (isBoosting) boostTimer += extension;
@@ -544,6 +636,7 @@ public class PlayerMove2 : MonoBehaviour
                 activeBoostSpeed = speed;
                 killBoostTimer = killBoostDuration;
                 isKillBoosting = true;
+                sounds?.Play(PlayerSound.KillBoost);
                 rb.linearVelocity = ComposeVelocity(direction * speed, velocity);
             }
         }
@@ -578,6 +671,7 @@ public class PlayerMove2 : MonoBehaviour
 
     public void BeginBurnout()
     {
+        sounds?.Play(PlayerSound.Burnout);
         if (isWallRiding) ExitWallRide();
         CancelBoost();
         ResetDrift();
@@ -594,8 +688,9 @@ public class PlayerMove2 : MonoBehaviour
 
     public void TakeHit()
     {
-        if (!isHitStunned)
+        if (!RaceFinished && !isHitStunned)
         {
+            sounds?.Play(PlayerSound.Hit);
             if (gems != null) gems.LoseOnHit();
             hitEntrySpeed = MeasuredSpeed;
             hitTargetSpeed = Mathf.Min(hitEntrySpeed, NormalMaxSpeed * hitSpeedRetention);
@@ -679,7 +774,10 @@ public class PlayerMove2 : MonoBehaviour
         else
         {
             if (isDrifting && driftCharged && isGrounded && !driftHeld && energy.CanRewardBoost)
+            {
                 ActivateBoost(driftBoostMultiplier, driftBoostDuration);
+                sounds?.Play(PlayerSound.DriftBoost);
+            }
 
             ResetDrift();
 
@@ -827,15 +925,10 @@ public class PlayerMove2 : MonoBehaviour
     {
         if (jumpRequested && isGrounded)
         {
-            groundLockTimer = jumpGroundLockTime;
+            SuspendGroundSnap(jumpGroundLockTime);
             SetAirGravityMode(AirGravityMode.Jump);
             rb.AddForce(Vector3.up * jumpForce, ForceMode.Impulse);
-            wasGrounded = false;
 
-            isGrounded = false;
-            isBraking = false;
-
-            ResetDrift();
         }
     }
 
@@ -970,6 +1063,7 @@ public class PlayerMove2 : MonoBehaviour
         Vector3 kickDirection = (wallDirection * Mathf.Cos(angle) + outward * Mathf.Sin(angle)).normalized;
 
         wallKickCount++;
+        sounds?.Play(PlayerSound.WallKick);
         groundLockTimer = jumpGroundLockTime;
 
         ExitWallRide();
@@ -993,6 +1087,20 @@ public class PlayerMove2 : MonoBehaviour
         activeWall = null;
         rb.useGravity = previousGravity;
         SetAirGravityMode(AirGravityMode.Natural);
+    }
+
+    public void FinishRace(float braking)
+    {
+        RaceFinished = true;
+        finishDeceleration = Mathf.Max(0.1f, braking);
+        if (isWallRiding) ExitWallRide();
+        CancelBoost();
+        ResetDrift();
+        ClearHitStun();
+        isBraking = false;
+        moveInput = turnInput = 0f;
+        jumpRequested = boostRequested = driftHeld = false;
+        tricks.Land();
     }
 
     void OnDisable()
